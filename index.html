@@ -57,6 +57,38 @@ input,select{font-family:inherit; font-size:16px; color:var(--ink)}
 .drop .up-sub{color:var(--muted);font-size:12px;margin-top:4px}
 .drop .file-info{margin-top:10px;font-size:12.5px;color:var(--brand-dark);word-break:break-all;display:none}
 .file-input{display:none}
+.mini-drop{
+  border:1.5px dashed var(--line-strong);border-radius:8px;background:#FAFBFD;
+  padding:9px 12px;text-align:center;font-size:12.5px;color:var(--muted);cursor:pointer;
+  transition:border-color .15s,background .15s;
+}
+.mini-drop:hover{border-color:var(--brand);background:#F0F5FC}
+.mini-drop.ok{border-style:solid;border-color:#B7D6C2;background:#F4FAF6;color:#15803D;font-weight:600}
+.mini-info{margin-top:6px;font-size:12px;color:#15803D;display:none;word-break:break-all}
+
+/* ===== 成本表视图 ===== */
+.cost-wrap{padding:14px 18px 18px;overflow-x:auto}
+.cost-note{
+  margin:0 18px 2px;padding:8px 12px;border-radius:8px;background:#FFF8EC;
+  border:1px solid #F3D9B5;color:#8A5209;font-size:12.5px;line-height:1.6;
+}
+.cost-wrap table{border-collapse:collapse;min-width:1205px;width:100%;table-layout:fixed}
+.cost-wrap th,.cost-wrap td{
+  border:1px solid #BFBFBF;font-size:10pt;text-align:center;vertical-align:middle;
+  padding:4px 6px;font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif;
+  height:30px;color:#20242C;background:#fff;
+}
+.cost-wrap th{background:#FBD4D0;font-weight:700;height:34px;font-size:10pt}
+.cost-wrap th.dark{background:#1C7231;color:#fff}
+.cost-wrap td.tcol{background:#FEF2F0}
+.cost-wrap td.time{background:#FEF2F0;white-space:pre-line;line-height:1.35;font-size:10pt}
+.cost-wrap tr.sub td{background:#D4E9D6;font-weight:700}
+.cost-wrap tr.cum td{background:#F0EDF6;font-weight:700}
+.cost-wrap tr.cum td.dark{background:#98C091}
+.cost-wrap td.prize{font-size:10pt}
+.cost-wrap td.edit{cursor:text;background:#FFFDFA}
+.cost-wrap td.edit:focus{outline:none;background:#FFF7E2;box-shadow:inset 0 0 0 2px #C9D8F0}
+.cost-wrap td.miss{background:#FFF1F0;color:#B42318}
 
 /* ===== 表单 ===== */
 .field{margin-top:14px}
@@ -268,6 +300,24 @@ tbody td[contenteditable="true"]:focus{box-shadow:inset 0 0 0 1.5px var(--brand)
       <label class="chk"><input type="checkbox" id="cfgExclude"> 剔除「异常名单」中的记录（文件含异常名单子表时生效）</label>
     </div>
 
+    <h2 style="margin-top:22px">④ 成本表参数</h2>
+    <div class="field" style="margin-top:8px">
+      <label>奖品单价对照表 <span class="hint">（可选；两列：奖品 / 单价）</span></label>
+      <div class="mini-drop" id="priceDrop">点击上传「奖品-单价」.xlsx / .csv，未匹配的可在成本表里手填</div>
+      <input type="file" class="file-input" id="priceInput" accept=".xlsx,.xls,.csv">
+      <div class="mini-info" id="priceInfo"></div>
+    </div>
+    <div class="row2">
+      <div class="field" style="margin-top:8px">
+        <label for="cfgCostRange">成本表时间 <span class="hint">（如 11.19-11.25）</span></label>
+        <input class="inp" id="cfgCostRange" placeholder="生成时自动取名单上的日期">
+      </div>
+      <div class="field" style="margin-top:8px">
+        <label for="cfgCostTheme">第三行文字 <span class="hint">（模板为 金穗盲盒）</span></label>
+        <input class="inp" id="cfgCostTheme" value="金穗盲盒">
+      </div>
+    </div>
+
     <div class="gen-row">
       <button class="btn btn-primary" id="genBtn" disabled>生成采购表</button>
       <button class="btn btn-ghost" id="resetBtn">恢复默认</button>
@@ -362,7 +412,7 @@ var state = {
   fileName: '',
   sheetNames: [],
   headerRow: null,
-  colIdx: { base: -1, name: -1, prize: -1, level: -1 },
+  colIdx: { base: -1, name: -1, prize: -1, level: -1, pool: -1 },
   records: [],
   model: null,
   mode: 'base',
@@ -370,7 +420,12 @@ var state = {
   warnings: [],
   baseRows: {},   // 各基地子表可编辑行（基地名 -> 行数组）
   prizeRows: null, // 按奖品分类可编辑行
-  claimRows: {}    // 各基地领取表可编辑行（基地名 -> 行数组）
+  claimRows: {},    // 各基地领取表可编辑行（基地名 -> 行数组）
+  priceMap: {},     // 奖品单价对照表（归一化奖品名 -> 单价）
+  priceFileName: '',
+  cost: null,       // 成本表模型
+  costRows: null,   // 成本表渲染行（data / subtotal / cum / grand）
+  costMeta: ''      // 名单上的时间范围
 };
 
 function $(id){ return document.getElementById(id); }
@@ -424,6 +479,10 @@ function handleFile(file){
       var wb = XLSX.read(new Uint8Array(ev.target.result), { type: 'array' });
       state.workbook = wb;
       state.fileName = file.name;
+      var pm = /第?\s*(\d{1,3})\s*期/.exec(file.name);
+      if (pm && /^宠粉\d{0,3}期$/.test(($('cfgName').value || '').trim())){
+        $('cfgName').value = '宠粉' + pm[1] + '期';
+      }
       $('fileInfo').textContent = file.name + '（' + wb.SheetNames.length + ' 个工作表）';
       $('fileInfo').style.display = 'block';
       fillSheetSelect();
@@ -478,7 +537,9 @@ function detectColumns(ws){
   });
   if (levelIdx < 0) header.cells.forEach(function(c, idx){ if (levelIdx < 0 && c.indexOf('奖品等级') >= 0) levelIdx = idx; });
   if (prizeIdx < 0) header.cells.forEach(function(c, idx){ if (prizeIdx < 0 && idx !== levelIdx && (c.indexOf('奖品') >= 0 || c.indexOf('奖项') >= 0)) prizeIdx = idx; });
-  state.colIdx = { base: baseIdx, name: nameIdx, prize: prizeIdx, level: levelIdx };
+  var poolIdx = -1;
+  header.cells.forEach(function(c, idx){ if (poolIdx < 0 && c.trim() === '奖池') poolIdx = idx; });
+  state.colIdx = { base: baseIdx, name: nameIdx, prize: prizeIdx, level: levelIdx, pool: poolIdx };
   fillColSelects(rows[header.row].length);
   $('genBtn').disabled = false;
 }
@@ -559,13 +620,26 @@ function generate(){
 
   var records = [], warn = [], emptyPrize = 0, skippedEmpty = [], unparsed = {};
   var lIdx = selectedIdx('colLevel'); if (lIdx < 0) lIdx = state.colIdx.level;
+  var poolIdx = state.colIdx.pool != null ? state.colIdx.pool : -1;
   var prevLevel = '', prevPrize = '';
+  // 表头之上的分区标题决定首个奖池（如「巅峰奖池（10.15-10.22）获奖名单」）
+  var curPool = '', costRange = '';
+  for (var hr = 0; hr < hdr.row; hr++){
+    var htxt = (rows[hr] || []).map(cellStr).join(' ');
+    if (!curPool) curPool = poolFromText(htxt);
+    if (!costRange) costRange = rangeFromText(htxt);
+  }
   for (var r = hdr.row + 1; r < rows.length; r++){
     var row = rows[r]; if (!row) continue;
     var base = cellStr(row[bIdx]), name = cellStr(row[nIdx]), prize = cellStr(row[pIdx]);
     var level = lIdx >= 0 ? cellStr(row[lIdx]) : '';
     var lead = lIdx >= 0 ? level : cellStr(row[0] != null ? row[0] : '');
-    if (lead.indexOf('获奖名单') >= 0 || lead.indexOf('奖池') >= 0){ prevLevel = ''; prevPrize = ''; continue; }
+    if (lead.indexOf('获奖名单') >= 0 || lead.indexOf('奖池') >= 0){
+      var npool = poolFromText(lead); if (npool) curPool = npool;
+      var nrange = rangeFromText(lead); if (nrange && !costRange) costRange = nrange;
+      prevLevel = ''; prevPrize = '';
+      continue;
+    }
     if (level === '奖品等级' || prize === '奖品' || (base === '基地' && name === '姓名')){ prevLevel = ''; prevPrize = ''; continue; }
     if (!base && !name && !prize && !level) continue;
     // 奖品列空、等级列有值且不是奖级名 → 等级列文本实为奖品（金穗盲盒等无等级段，奖品与等级合并写在首列）
@@ -580,7 +654,18 @@ function generate(){
     if (lIdx >= 0){ recLevel = level; recRank = LEVEL_ORDER[level] != null ? LEVEL_ORDER[level] : 99; }
     else { recLevel = sp.level; recRank = sp.rank; }
     if (sp.level === '' && lIdx < 0) unparsed[prize] = (unparsed[prize] || 0) + 1;
-    records.push({ base: normBase(base), name: name, prize: lIdx >= 0 ? prize : sp.prize, level: recLevel, rank: recRank });
+    var rowPool = curPool;
+    if (poolIdx >= 0){ var pv = poolFromText(cellStr(row[poolIdx])); if (pv) rowPool = pv; }
+    var opt = splitPrizeOptions(prize);
+    var hint = 0;
+    if (recRank >= 1 && recRank <= 4) hint = recRank;
+    else if (opt.tier) hint = opt.tier;
+    records.push({
+      base: normBase(base), name: name,
+      prize: lIdx >= 0 ? prize : sp.prize,
+      level: recLevel, rank: recRank,
+      pool: rowPool, tierHint: hint, prizeCell: prize
+    });
   }
 
   var excluded = 0;
@@ -609,7 +694,12 @@ function generate(){
   if (up.length) state.warnings.push('未识别奖级的奖品 ' + up.length + ' 种：' + up.slice(0, 4).join('、') + (up.length > 4 ? ' 等' : ''));
   state.warnings.push('基地别名已归一：安徽合肥/合肥分校/合肥有道天源迪科/刘星宇 → 合肥');
 
+  state.costMeta = costRange;
+  if (costRange && !$('cfgCostRange').value) $('cfgCostRange').value = costRange;
   buildModel();
+  buildCostModel();
+  var hasBox = (state.costRows || []).some(function(r){ return r.type === 'data' && /盲盒/.test(r.pool || ''); });
+  if (!$('cfgCostTheme').dataset.touched) $('cfgCostTheme').value = hasBox ? '金穗盲盒' : '';
   renderAll();
   toast('生成完成：' + records.length + ' 条记录');
 }
@@ -641,7 +731,7 @@ function buildModel(){
 /* ===== 渲染 ===== */
 function renderAll(){
   var m = state.model;
-  $('resultTitle').textContent = state.cfg.name + '采购表';
+  $('resultTitle').textContent = state.cfg.name + (state.mode === 'cost' ? '成本表' : '采购表');
   $('statsBox').innerHTML = '';
   var statDefs = [
     ['有效记录', state.records.length],
@@ -701,7 +791,7 @@ function renderAll(){
 
   var tabs = $('tabsBox');
   tabs.innerHTML = '';
-  [['base','按基地'],['prize','按奖品分类'],['claim','领取表']].forEach(function(t){
+  [['base','按基地'],['prize','按奖品分类'],['claim','领取表'],['cost','成本表']].forEach(function(t){
     var b = document.createElement('button');
     b.className = 'tab' + (state.mode === t[0] ? ' on' : '');
     b.textContent = t[1];
@@ -803,6 +893,7 @@ function setBuyStatus(v){
 }
 function renderTable(){
   var m = state.model, box = $('tblBox');
+  if (state.mode === 'cost'){ if (m) renderCost(); return; }
   var rows = rowsForMode();
   if (!rows || !rows.length){
     box.innerHTML = '<div class="empty"><div class="big">' + (state.mode === 'base' ? '该基地无记录' : (state.mode === 'claim' ? '该基地无中奖记录' : '没有可展示的记录')) + '</div></div>';
@@ -930,6 +1021,8 @@ function exportXlsx(){
     ws['!cols'] = (s.claim ? CLAIM_WIDTHS : widths).map(function(w){ return { wch: w }; });
     XLSX.utils.book_append_sheet(wb, ws, s.name);
   });
+  var costSheet = buildCostSheet();
+  if (costSheet) XLSX.utils.book_append_sheet(wb, costSheet.ws, costSheet.name);
   XLSX.writeFile(wb, state.cfg.name + '采购表.xlsx');
   toast('已导出 Excel（' + wb.SheetNames.length + ' 个子表）');
 }
@@ -957,6 +1050,7 @@ function exportCsv(){
 }
 function copyTable(){
   if (!state.model){ toast('请先生成'); return; }
+  if (state.mode === 'cost'){ copyCostTable(); return; }
   var lines = [];
   currentRows().forEach(function(r){ lines.push(r.map(function(v){ return v == null ? '' : String(v); }).join('\t')); });
   var text = lines.join('\n');
@@ -973,6 +1067,486 @@ function copyTable(){
   } else fallback();
 }
 
+/* ===== 成本表 ===== */
+var COST_HEADERS = ['特权设置','时间','奖池','奖项','奖品','采购价','数量','比例','预期成本','实际发放数量','实际花费'];
+var COST_TIERS = {
+  '巅峰奖池': [['一等奖',150,0.01],['二等奖',110,0.04],['三等奖',80,0.08],['四等奖',70,0.20]],
+  '进阶奖池': [['一等奖',80,0.12],['二等奖',60,0.20],['三等奖',30,0.28],['四等奖',20,0.40]]
+};
+var COST_POOL_ORDER = ['巅峰奖池','进阶奖池','金穗盲盒'];
+
+function poolFromText(t){
+  t = String(t || '');
+  if (t.indexOf('盲盒') >= 0) return '金穗盲盒';
+  if (t.indexOf('巅峰') >= 0) return '巅峰奖池';
+  if (t.indexOf('进阶') >= 0) return '进阶奖池';
+  return '';
+}
+function rangeFromText(t){
+  var m = /[（(]\s*(\d{1,2}\.\d{1,2}\s*[-~—]\s*\d{1,2}\.\d{1,2})\s*[）)]/.exec(String(t || ''));
+  return m ? m[1].replace(/\s+/g, '') : '';
+}
+function cnNum(s){
+  var cn = {'一':1,'二':2,'两':2,'三':3,'四':4,'1':1,'2':2,'3':3,'4':4};
+  return cn[s] || 0;
+}
+function splitPrizeOptions(text){
+  var raw = String(text == null ? '' : text).trim();
+  var tier = 0;
+  var m = /^(?:第)?([一二三四1234])\s*等奖\s*[:：]?/.exec(raw);
+  if (m){ tier = cnNum(m[1]); raw = raw.slice(m[0].length).trim(); }
+  raw = raw.replace(/[（(]\s*[一二三四两\d]\s*选[一1]\s*[）)]/g, '')
+             .replace(/\s*[一二三四两]\s*选[一1]\s*$/g, '')
+             .trim();
+  var parts = raw.split(/\s*(?:【\s*(?:or|或)\s*】|\s*[】\]]\s*(?:or|或)\s*[【\[]\s*|\s+or\s+|\s*或\s*|或者)\s*/i)
+    .map(function(s){
+      return s.replace(/[【】\[\]「」“”"']/g, '')
+              .replace(/^[\s:：,，、]+/, '')
+              .replace(/[\s:：,，、\/]+$/, '')
+              .trim();
+    })
+    .filter(Boolean);
+  if (!parts.length) parts = [raw];
+  return { tier: tier, options: parts };
+}
+function normPrizeName(s){
+  return String(s == null ? '' : s)
+    .replace(/[【】\[\]「」（）()“”"'’\s·]/g, '')
+    .replace(/[\/、，,。.：:;；!\?]+$/g, '')
+    .toLowerCase();
+}
+function normPool(rec){
+  var p = poolFromText(rec.pool || '');
+  if (p) return p;
+  var rank = rec.rank == null ? 99 : rec.rank;
+  if (rank >= 5 && rank <= 8) return '进阶奖池';
+  return '巅峰奖池';
+}
+
+/* ---------- 单价对照表 ---------- */
+function readPriceTable(wb){
+  var map = {}, count = 0;
+  (wb.SheetNames || []).forEach(function(n){
+    var rows = sheetRows(wb.Sheets[n]);
+    var hi = -1, ni = -1, pi = -1;
+    for (var i = 0; i < Math.min(rows.length, 12); i++){
+      var cells = (rows[i] || []).map(cellStr);
+      var nIdx = -1, pIdx = -1;
+      cells.forEach(function(c, j){
+        if (nIdx < 0 && /^(奖品|奖品名称|奖品名|商品名称|商品|品名|名称)$/.test(c)) nIdx = j;
+        if (pIdx < 0 && /^(单价|采购价|价格|金额|单价元|单价(元))$/.test(c.replace(/[（）()\s]/g,''))) pIdx = j;
+      });
+      if (nIdx >= 0 && pIdx >= 0){ hi = i; ni = nIdx; pi = pIdx; break; }
+    }
+    if (hi < 0) return;
+    for (var r = hi + 1; r < rows.length; r++){
+      var row = rows[r]; if (!row) continue;
+      var nm = cellStr(row[ni]);
+      if (!nm) continue;
+      var pv = row[pi];
+      var num = typeof pv === 'number' ? pv : parseFloat(String(cellStr(pv)).replace(/[^\d.\-]/g, ''));
+      if (!isFinite(num)) continue;
+      map[normPrizeName(nm)] = num; count++;
+    }
+  });
+  return { map: map, count: count };
+}
+function lookupPrice(name){
+  var k = normPrizeName(name);
+  if (!k) return null;
+  if (state.priceMap[k] != null) return state.priceMap[k];
+  var keys = Object.keys(state.priceMap || {});
+  for (var i = 0; i < keys.length; i++){
+    var kk = keys[i];
+    if (kk.length >= 4 && (k.indexOf(kk) >= 0 || kk.indexOf(k) >= 0)) return state.priceMap[kk];
+  }
+  return null;
+}
+
+/* ---------- 模型 ---------- */
+function buildCostModel(){
+  state.costRows = null; state.cost = null;
+  var recs = state.records || [];
+  if (!recs.length) return;
+  var pools = {};
+  recs.forEach(function(rec){
+    var pool = normPool(rec);
+    var cell = rec.prizeCell || rec.prize || '';
+    if (!cell) return;
+    if (!pools[pool]) pools[pool] = { cells: [], seq: {}, count: {}, tiers: {} };
+    var P = pools[pool];
+    if (!P.seq[cell]){ P.cells.push(cell); P.seq[cell] = P.cells.length; }
+    P.count[cell] = (P.count[cell] || 0) + 1;
+    var sp = splitPrizeOptions(cell);
+    var ti = rec.tierHint || sp.tier || P.seq[cell];
+    if (pool === '金穗盲盒') ti = 0;
+    else ti = Math.min(4, Math.max(1, ti));
+    var tk = 't' + ti;
+    if (!P.tiers[tk]) P.tiers[tk] = { idx: ti, cells: [] };
+    if (P.tiers[tk].cells.indexOf(cell) < 0) P.tiers[tk].cells.push(cell);
+  });
+
+  var order = COST_POOL_ORDER.filter(function(p){ return pools[p]; });
+  Object.keys(pools).forEach(function(p){ if (order.indexOf(p) < 0) order.push(p); });
+
+  var rows = [];
+  order.forEach(function(pool){
+    var P = pools[pool];
+    var idxs = pool === '金穗盲盒'
+      ? [0]
+      : [1, 2, 3, 4].filter(function(i){ return P.tiers['t' + i]; });
+    idxs.forEach(function(ti){
+      var T = P.tiers['t' + ti];
+      if (!T) return;
+      var def = COST_TIERS[pool] ? COST_TIERS[pool][ti - 1] : null;
+      var label = def ? (def[0] + '（' + def[1] + '）') : '无';
+      var ratio = def ? def[2] : null;
+      T.cells.forEach(function(cell){
+        var opts = splitPrizeOptions(cell).options;
+        var qty = P.count[cell] || 0;
+        opts.forEach(function(name, oIdx){
+          var price = lookupPrice(name);
+          rows.push({
+            type: 'data', pool: pool, tierIdx: ti, tierLabel: label,
+            prize: name,
+            price: price == null ? null : price,
+            qty: oIdx === 0 ? qty : 0,
+            ratio: oIdx === 0 ? ratio : null,
+            cost: 0, actualQty: 0, actualCost: 0
+          });
+        });
+      });
+    });
+  });
+
+  var finalRows = [];
+  order.forEach(function(poolName){
+    var dataRows = rows.filter(function(r){ return r.pool === poolName; });
+    dataRows.forEach(function(r){ finalRows.push(r); });
+    if (!dataRows.length) return;
+    if (poolName !== '金穗盲盒'){
+      finalRows.push({ type: 'sub', pool: poolName, qty: 0, ratio: 0, cost: 0, actualQty: 0, actualCost: 0 });
+    }
+  });
+  finalRows.push({ type: 'cum', qty: 0, ratio: null, cost: 0, actualQty: 0, actualCost: 0 });
+  finalRows.push({ type: 'grand', qty: null, ratio: null, cost: 0, actualQty: 0, actualCost: 0 });
+
+  state.costRows = finalRows;
+  state.cost = { order: order, pools: pools };
+  recomputeCost();
+}
+
+function num(v){ var n = parseFloat(v); return isFinite(n) ? n : 0; }
+function round2(v){ return Math.round(num(v) * 100) / 100; }
+function recomputeCost(){
+  var rows = state.costRows; if (!rows) return;
+  var pools = {};
+  rows.forEach(function(r){
+    if (r.type !== 'data') return;
+    r.cost = round2(num(r.price) * num(r.qty));
+    var p = pools[r.pool] || (pools[r.pool] = { qty: 0, ratio: 0, cost: 0, aq: 0, ac: 0 });
+    p.qty += num(r.qty); p.ratio += num(r.ratio); p.cost += r.cost;
+    p.aq += num(r.actualQty); p.ac += num(r.actualCost);
+  });
+  var cum = { qty: 0, ratio: 0, cost: 0, aq: 0, ac: 0 };
+  rows.forEach(function(r){
+    if (r.type !== 'sub') return;
+    var p = pools[r.pool] || { qty: 0, ratio: 0, cost: 0, aq: 0, ac: 0 };
+    r.qty = p.qty; r.ratio = p.ratio; r.cost = round2(p.cost); r.actualQty = p.aq; r.actualCost = round2(p.ac);
+    cum.qty += p.qty; cum.ratio += p.ratio; cum.cost += p.cost; cum.aq += p.aq; cum.ac += p.ac;
+  });
+  var blind = pools['金穗盲盒'] || { cost: 0, aq: 0, ac: 0 };
+  rows.forEach(function(r){
+    if (r.type === 'cum'){
+      r.qty = cum.qty; r.cost = round2(cum.cost); r.actualQty = cum.aq; r.actualCost = round2(cum.ac);
+    } else if (r.type === 'grand'){
+      r.cost = round2(cum.cost + num(blind.cost));
+      var aq = cum.aq + num(blind.aq);
+      r.actualQty = aq > 0 ? aq : (cum.qty + num(blind.qty));
+      r.actualCost = round2(cum.ac + num(blind.ac));
+    }
+  });
+}
+
+/* ---------- 渲染 ---------- */
+function fmtMoney(v){
+  var n = num(v);
+  var s = Math.abs(n) >= 1000
+    ? n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    : n.toFixed(2);
+  return s;
+}
+function fmtInt(v){ return num(v).toLocaleString('en-US'); }
+function fmtPct(v){ return (num(v) * 100).toFixed(0) + '%'; }
+
+function costTimeText(){
+  var range = ($('cfgCostRange').value || '').trim() || state.costMeta || '';
+  var name = (state.cfg && state.cfg.name) || '';
+  var m = /\d+/.exec(name);
+  var theme = ($('cfgCostTheme').value || '').trim();
+  var lines = [];
+  if (range) lines.push(range);
+  if (m) lines.push('第' + m[0] + '期');
+  if (theme) lines.push(theme);
+  return lines.join('\n');
+}
+
+function renderCost(){
+  var rows = state.costRows;
+  var box = $('tblBox');
+  if (!rows || !rows.length){
+    box.innerHTML = '<div class="empty"><div class="big">没有可生成成本表的记录</div>请先上传中奖名单并点击「生成采购表」</div>';
+    return;
+  }
+  recomputeCost();
+  var dataRows = rows.filter(function(r){ return r.type === 'data'; });
+  var poolFirst = {}, poolCount = {}, tierFirst = {};
+  dataRows.forEach(function(r, i){
+    if (poolFirst[r.pool] === undefined){ poolFirst[r.pool] = r; poolCount[r.pool] = 0; }
+    poolCount[r.pool]++;
+    var k = r.pool + '|' + r.tierIdx;
+    if (tierFirst[k] === undefined) tierFirst[k] = r;
+  });
+
+  var missing = dataRows.filter(function(r){ return r.price == null; }).length;
+  var html = '';
+  if (missing){
+    html += '<div class="cost-note">有 ' + missing + ' 个奖品未匹配到单价（红色格子），点一下直接填；填过的会记住，下次自动带出。</div>';
+  }
+  html += '<div class="cost-note">二选一的奖品按选项拆成两行，数量和预期成本默认记在第一个选项上；实际买的是哪个，把「数量」改到对应行即可。</div>';
+  html += '<div class="cost-wrap"><table><colgroup>'
+    + [80,150,100,124,266,80,60,60,95,95,95].map(function(w){ return '<col style="width:' + w + 'px">'; }).join('')
+    + '</colgroup><thead><tr>'
+    + COST_HEADERS.map(function(h, i){ return '<th' + (i >= 9 ? ' class="dark"' : '') + '>' + esc(h) + '</th>'; }).join('')
+    + '</tr></thead><tbody>';
+
+  var timeText = costTimeText();
+  var rowSpan = rows.length;
+  rows.forEach(function(r, ri){
+    html += '<tr' + (r.type === 'sub' ? ' class="sub"' : (r.type === 'cum' || r.type === 'grand') ? ' class="cum"' : '') + '>';
+    if (ri === 0){
+      html += '<td rowspan="' + rowSpan + '"></td>';
+      html += '<td class="time" rowspan="' + rowSpan + '">' + esc(timeText) + '</td>';
+    }
+    if (r.type === 'data'){
+      if (poolFirst[r.pool] === r){
+        html += '<td rowspan="' + poolCount[r.pool] + '">' + esc(r.pool) + '</td>';
+      }
+      var firstTier = tierFirst[r.pool + '|' + r.tierIdx] === r;
+      html += '<td>' + (firstTier ? esc(r.tierLabel) : '') + '</td>';
+      html += '<td class="prize">' + esc(r.prize) + '</td>';
+      html += '<td class="edit' + (r.price == null ? ' miss' : '') + '" contenteditable="true" data-ri="' + ri + '" data-f="price">'
+            + (r.price == null ? '' : fmtMoney(r.price)) + '</td>';
+      html += '<td class="edit" contenteditable="true" data-ri="' + ri + '" data-f="qty">'
+            + (num(r.qty) ? fmtInt(r.qty) : '') + '</td>';
+      html += '<td class="edit" contenteditable="true" data-ri="' + ri + '" data-f="ratio">'
+            + (r.ratio == null ? '' : fmtPct(r.ratio)) + '</td>';
+      html += '<td>' + fmtMoney(r.cost) + '</td>';
+      html += '<td class="edit" contenteditable="true" data-ri="' + ri + '" data-f="actualQty">'
+            + (num(r.actualQty) ? fmtInt(r.actualQty) : '') + '</td>';
+      html += '<td class="edit" contenteditable="true" data-ri="' + ri + '" data-f="actualCost">'
+            + (num(r.actualCost) ? fmtMoney(r.actualCost) : '') + '</td>';
+    } else {
+      var label = r.type === 'sub' ? (r.pool + '合计') : (r.type === 'cum' ? '奖池累计' : '总累计');
+      html += '<td>' + esc(label) + '</td><td></td><td></td><td></td>';
+      html += '<td>' + (r.type === 'grand' ? '' : fmtInt(r.qty)) + '</td>';
+      html += '<td>' + (r.type === 'sub' ? fmtPct(r.ratio) : '') + '</td>';
+      html += '<td>' + fmtMoney(r.cost) + '</td>';
+      html += '<td class="' + (r.type === 'cum' || r.type === 'grand' ? 'dark' : '') + '">'
+            + (num(r.actualQty) ? fmtInt(r.actualQty) : '') + '</td>';
+      html += '<td class="' + (r.type === 'cum' || r.type === 'grand' ? 'dark' : '') + '">'
+            + (num(r.actualCost) ? fmtMoney(r.actualCost) : '') + '</td>';
+    }
+    html += '</tr>';
+  });
+  html += '</tbody></table></div>';
+  box.innerHTML = html;
+
+  box.oninput = function(e){
+    var td = e.target;
+    if (!td || !td.getAttribute || !td.getAttribute('data-f')) return;
+    setCostField(+td.getAttribute('data-ri'), td.getAttribute('data-f'), td.textContent);
+  };
+  box.onfocusout = function(e){
+    var td = e.target;
+    if (!td || !td.getAttribute || !td.getAttribute('data-f')) return;
+    renderCost();
+  };
+}
+
+function setCostField(ri, field, text){
+  var r = state.costRows[ri];
+  if (!r || r.type !== 'data') return;
+  var raw = String(text == null ? '' : text).replace(/[，,\s%]/g, '');
+  if (raw === ''){ if (field === 'price') r.price = null; }
+  else {
+    var n = parseFloat(raw);
+    if (!isFinite(n)) return;
+    if (field === 'price'){ r.price = n; state.priceMap[normPrizeName(r.prize)] = n; }
+    else if (field === 'qty') r.qty = n;
+    else if (field === 'ratio') r.ratio = n / 100;
+    else if (field === 'actualQty') r.actualQty = n;
+    else if (field === 'actualCost') r.actualCost = n;
+  }
+  recomputeCost();
+}
+
+/* ---------- 导出成本表子表 ---------- */
+function buildCostSheet(){
+  var rows = state.costRows;
+  if (!rows || !rows.length) return null;
+  var aoa = [COST_HEADERS.slice()];
+  var dataRows = rows.filter(function(r){ return r.type === 'data'; });
+  var poolFirst = {}, poolCount = {}, tierFirst = {};
+  dataRows.forEach(function(r){
+    if (poolFirst[r.pool] === undefined){ poolFirst[r.pool] = r; poolCount[r.pool] = 0; }
+    poolCount[r.pool]++;
+    var k = r.pool + '|' + r.tierIdx;
+    if (tierFirst[k] === undefined) tierFirst[k] = r;
+  });
+  var timeText = costTimeText();
+  var merges = [{ s: { r: 1, c: 0 }, e: { r: rows.length, c: 0 } }, { s: { r: 1, c: 1 }, e: { r: rows.length, c: 1 } }];
+  var cStart = 1;
+  rows.forEach(function(r, ri){
+    var line = ['', ri === 0 ? timeText : '', '', '', '', '', '', '', '', '', ''];
+    if (r.type === 'data'){
+      if (poolFirst[r.pool] === r){
+        line[2] = r.pool;
+        merges.push({ s: { r: ri + 1, c: 2 }, e: { r: ri + poolCount[r.pool], c: 2 } });
+      }
+      line[3] = tierFirst[r.pool + '|' + r.tierIdx] === r ? r.tierLabel : '';
+      line[4] = r.prize;
+      line[5] = r.price == null ? '' : r.price;
+      line[6] = num(r.qty) || '';
+      line[7] = r.ratio == null ? '' : r.ratio;
+      line[8] = r.cost;
+      line[9] = num(r.actualQty) || '';
+      line[10] = num(r.actualCost) || '';
+    } else {
+      line[2] = r.type === 'sub' ? (r.pool + '合计') : (r.type === 'cum' ? '奖池累计' : '总累计');
+      line[6] = r.type === 'grand' ? '' : (num(r.qty) || '');
+      line[7] = r.type === 'sub' ? r.ratio : '';
+      line[8] = r.cost;
+      line[9] = num(r.actualQty) || '';
+      line[10] = num(r.actualCost) || '';
+    }
+    aoa.push(line);
+  });
+  var ws = XLSX.utils.aoa_to_sheet(aoa);
+  for (var ri2 = 1; ri2 < aoa.length; ri2++){
+    var R = ri2 + 1;
+    [['F', 5, '#,##0.00'], ['G', 6, '#,##0'], ['H', 7, '0%'], ['I', 8, '#,##0.00'], ['J', 9, '#,##0'], ['K', 10, '#,##0.00']].forEach(function(cf){
+      var addr = cf[0] + R;
+      var v = aoa[ri2][cf[1]];
+      if (v === '' || v == null){ ws[addr] = { t: 's', v: '' }; return; }
+      ws[addr] = { t: 'n', v: v, z: cf[2] };
+    });
+  }
+  ws['!merges'] = merges;
+  ws['!cols'] = [8.5, 15, 10.5, 10.5, 26, 8.5, 6.5, 6.5, 10, 10, 10].map(function(w){ return { wch: w }; });
+  ws['!rows'] = [{ hpt: 25.5 }].concat(rows.map(function(r, i){ return { hpt: i === 0 ? 40 : 22.5 }; }));
+  return { name: '成本表', ws: ws };
+}
+
+/* ---------- 复制（带格式） ---------- */
+function costTsv(){
+  var rows = state.costRows || [];
+  var dataRows = rows.filter(function(r){ return r.type === 'data'; });
+  var poolFirst = {}, tierFirst = {};
+  dataRows.forEach(function(r){
+    if (poolFirst[r.pool] === undefined) poolFirst[r.pool] = r;
+    var k = r.pool + '|' + r.tierIdx;
+    if (tierFirst[k] === undefined) tierFirst[k] = r;
+  });
+  var timeText = costTimeText().replace(/\n/g, ' ');
+  return rows.map(function(r, ri){
+    var a = ri === 0 ? '' : '', b = ri === 0 ? timeText : '';
+    var c = '', d = '';
+    if (r.type === 'data'){
+      if (poolFirst[r.pool] === r) c = r.pool;
+      if (tierFirst[r.pool + '|' + r.tierIdx] === r) d = r.tierLabel;
+      return [a, b, c, d, r.prize,
+        r.price == null ? '' : fmtMoney(r.price),
+        num(r.qty) ? fmtInt(r.qty) : '',
+        r.ratio == null ? '' : fmtPct(r.ratio),
+        fmtMoney(r.cost),
+        num(r.actualQty) ? fmtInt(r.actualQty) : '',
+        num(r.actualCost) ? fmtMoney(r.actualCost) : ''];
+    }
+    var label = r.type === 'sub' ? (r.pool + '合计') : (r.type === 'cum' ? '奖池累计' : '总累计');
+    return ['', '', label, '', '',
+      '', r.type === 'grand' ? '' : (num(r.qty) ? fmtInt(r.qty) : ''),
+      r.type === 'sub' ? fmtPct(r.ratio) : '', fmtMoney(r.cost),
+      num(r.actualQty) ? fmtInt(r.actualQty) : '',
+      num(r.actualCost) ? fmtMoney(r.actualCost) : ''];
+  }).map(function(arr){ return arr.join('\t'); }).join('\n');
+}
+
+function clipboardHtml(tbl){
+  var copy = tbl.cloneNode(true);
+  var src = tbl.querySelectorAll('th,td');
+  var dst = copy.querySelectorAll('th,td');
+  var props = ['background-color','color','font-weight','font-family','font-size','text-align',
+               'vertical-align','white-space','padding','border-top','border-right','border-bottom','border-left'];
+  for (var i = 0; i < src.length && i < dst.length; i++){
+    var cs = getComputedStyle(src[i]);
+    var s = '';
+    for (var j = 0; j < props.length; j++) s += props[j] + ':' + cs.getPropertyValue(props[j]) + ';';
+    dst[i].setAttribute('style', s);
+  }
+  copy.setAttribute('style', 'border-collapse:collapse;table-layout:fixed;width:100%;');
+  return copy.outerHTML;
+}
+
+function copyCostTable(){
+  if (!state.costRows){ toast('请先生成'); return; }
+  var text = costTsv();
+  var table = document.querySelector('#tblBox table');
+  var htmlStr = table ? clipboardHtml(table) : '';
+  function fallback(){
+    var ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); toast('已复制成本表（纯文本）'); }
+    catch (e) { toast('复制失败，请手动选择复制'); }
+    document.body.removeChild(ta);
+  }
+  if (navigator.clipboard && navigator.clipboard.write && window.ClipboardItem && htmlStr){
+    var item = new ClipboardItem({
+      'text/html': new Blob([htmlStr], { type: 'text/html' }),
+      'text/plain': new Blob([text], { type: 'text/plain' })
+    });
+    navigator.clipboard.write([item]).then(function(){ toast('已复制成本表（保留配色，可直接粘到飞书）'); }, fallback);
+  } else fallback();
+}
+
+/* ---------- 单价表上传 ---------- */
+function handlePriceFile(file){
+  var reader = new FileReader();
+  var isCsv = /\.csv$/i.test(file.name || '');
+  reader.onload = function(ev){
+    try {
+      var wb = isCsv
+        ? XLSX.read(new TextDecoder('utf-8').decode(new Uint8Array(ev.target.result)), { type: 'string' })
+        : XLSX.read(new Uint8Array(ev.target.result), { type: 'array' });
+      var res = readPriceTable(wb);
+      if (!res.count){ toast('没读到「奖品 / 单价」两列，请检查表头'); return; }
+      state.priceMap = res.map;
+      state.priceFileName = file.name;
+      var info = $('priceInfo');
+      info.textContent = file.name + ' · 已载入 ' + res.count + ' 个奖品单价';
+      info.style.display = 'block';
+      $('priceDrop').classList.add('ok');
+      if (state.records && state.records.length){
+        buildCostModel();
+        if (state.mode === 'cost') renderCost(); else renderTable();
+      }
+      toast('单价表已载入：' + res.count + ' 条');
+    } catch (err) { toast('单价表解析失败：' + err.message); }
+  };
+  reader.readAsArrayBuffer(file);
+}
+
 /* ===== 事件绑定 ===== */
 $('genBtn').addEventListener('click', generate);
 $('buyStatusBtns').addEventListener('click', function(e){
@@ -984,6 +1558,7 @@ $('resetBtn').addEventListener('click', function(){
   $('cfgName').value = '宠粉86期'; $('cfgDate').value = '2026-09-27';
   $('cfgBuyer').value = '面包'; $('cfgOrder').value = '郑州,武汉,成都,西安,北京,新乡,合肥,南京';
   $('cfgExclude').checked = false;
+  $('cfgCostRange').value = ''; $('cfgCostTheme').value = '金穗盲盒';
   renderBuyBtns('');
   toast('已恢复默认参数');
 });
@@ -991,6 +1566,23 @@ $('btnXlsx').addEventListener('click', exportXlsx);
 $('btnCsv').addEventListener('click', exportCsv);
 $('btnCopy').addEventListener('click', copyTable);
 document.addEventListener('keydown', function(e){ if (e.ctrlKey && e.key === 'Enter') generate(); });
+
+/* 单价表上传 + 成本表时间联动 */
+var priceDrop = $('priceDrop'), priceInput = $('priceInput');
+priceDrop.addEventListener('click', function(){ priceInput.click(); });
+priceInput.addEventListener('change', function(){ if (priceInput.files.length) handlePriceFile(priceInput.files[0]); });
+priceDrop.addEventListener('dragover', function(e){ e.preventDefault(); });
+priceDrop.addEventListener('drop', function(e){
+  e.preventDefault();
+  if (e.dataTransfer.files.length) handlePriceFile(e.dataTransfer.files[0]);
+});
+['cfgCostRange','cfgCostTheme'].forEach(function(id){
+  $(id).addEventListener('input', function(){
+    if (id === 'cfgCostTheme') this.dataset.touched = '1';
+    if (state.mode === 'cost') renderCost();
+  });
+});
+$('cfgCostTheme').dataset.touched = '';
 
 /* ===== 本地记录：保存 / 加载 / 右键重命名删除 ===== */
 var REC_KEY = 'chongfen_caigou_records_v1';
@@ -1028,7 +1620,12 @@ function captureRecord(){
     prizeRows: state.prizeRows,
     claimRows: state.claimRows,
     mode: state.mode,
-    activeBase: state.activeBase
+    activeBase: state.activeBase,
+    priceMap: state.priceMap,
+    priceFileName: state.priceFileName,
+    costRows: state.costRows,
+    costRange: $('cfgCostRange').value,
+    costTheme: $('cfgCostTheme').value
   };
 }
 function saveRecord(){
@@ -1104,6 +1701,18 @@ function restoreRecord(id){
   $('cfgBuyer').value = rec.cfg.buyer; $('cfgOrder').value = rec.cfg.order.join(',');
   if (rec.cfg.claimName != null) $('cfgClaimName').value = rec.cfg.claimName;
   if (rec.cfg.claimDate != null) $('cfgClaimDate').value = rec.cfg.claimDate;
+  state.priceMap = rec.priceMap || {};
+  state.priceFileName = rec.priceFileName || '';
+  if (rec.costRange != null) $('cfgCostRange').value = rec.costRange;
+  if (rec.costTheme != null) $('cfgCostTheme').value = rec.costTheme;
+  state.costRows = rec.costRows || null;
+  state.cost = null;
+  if (state.costRows) recomputeCost();
+  if (state.priceFileName){
+    $('priceInfo').textContent = state.priceFileName + ' · 已载入 ' + Object.keys(state.priceMap).length + ' 个奖品单价';
+    $('priceInfo').style.display = 'block';
+    $('priceDrop').classList.add('ok');
+  }
   renderBuyBtns(rec.cfg.buyStatus || '');
   renderAll();
   markActiveRec(id);
